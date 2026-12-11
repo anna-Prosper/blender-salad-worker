@@ -134,22 +134,46 @@ def main():
     TIMES["bundle_s"] = round(time.time() - t, 1); TIMES["bundle_bytes"] = len(raw)
     log("bundle %.1f MB in %.1f s" % (len(raw) / 1e6, TIMES["bundle_s"]))
 
-    # Blender must see an OptiX device; never fall back to CPU
+    # GPU backend: OptiX (as on RunPod). Salad nodes are Windows PCs running the container under WSL2, where the driver's
+    # Linux libraries come from /usr/lib/wsl/lib and OptiX ships as libnvoptix_loader.so.1, not libnvoptix.so.1 (what Blender
+    # dlopens): link it under that name. If OptiX still is not there, use CUDA only when the job allows it; never the CPU.
     t = time.time()
-    probe = subprocess.run(["/opt/blender/blender", "-b", "--factory-startup", "--python-expr",
-                            "import bpy; p=bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type='OPTIX'; p.get_devices(); "
-                            "print('DEVICES', [(d.name, d.type) for d in p.devices])"], capture_output=True, text=True, timeout=300)
-    dev = [l for l in probe.stdout.splitlines() if l.startswith("DEVICES")]
-    log(dev[0] if dev else "no DEVICES line: " + probe.stderr[-500:])
-    TIMES["probe_s"] = round(time.time() - t, 1)
-    if not dev or "'OPTIX'" not in dev[0]:
-        log("no OPTIX device - stopping (nothing rendered on CPU)"); report(job, "no_optix"); return 5
+    env_gpu = dict(os.environ)
+    found = sorted(set(subprocess.run("ls -1 /usr/lib/wsl/lib /usr/lib/wsl/drivers/*/ /usr/lib/x86_64-linux-gnu 2>/dev/null | grep -i -E 'optix|nvoptix'",
+                                      shell=True, capture_output=True, text=True).stdout.split()))
+    log("optix libraries on this node:", found or "none"); TIMES["optix_libs"] = found
+    def probe(backend, env):
+        r = subprocess.run(["/opt/blender/blender", "-b", "--factory-startup", "--python-expr",
+                            "import bpy; p=bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type='%s'; p.get_devices(); "
+                            "print('DEVICES', [(d.name, d.type) for d in p.devices])" % backend], capture_output=True, text=True, timeout=300, env=env)
+        d = [l for l in r.stdout.splitlines() if l.startswith("DEVICES")]
+        log(backend, d[0] if d else "no DEVICES line: " + (r.stderr or r.stdout)[-300:])
+        return bool(d) and ("'%s'" % backend) in d[0]
+    backend = None
+    if probe("OPTIX", env_gpu):
+        backend = "OPTIX"
+    else:
+        loader = next((p for p in ("/usr/lib/wsl/lib/libnvoptix_loader.so.1", "/usr/lib/wsl/lib/libnvoptix.so.1") if os.path.exists(p)), None)
+        if loader:
+            os.makedirs("/opt/optix-shim", exist_ok=True)
+            if not os.path.lexists("/opt/optix-shim/libnvoptix.so.1"):
+                os.symlink(loader, "/opt/optix-shim/libnvoptix.so.1")
+            env_gpu["LD_LIBRARY_PATH"] = "/opt/optix-shim:/usr/lib/wsl/lib:" + env_gpu.get("LD_LIBRARY_PATH", "")
+            if probe("OPTIX", env_gpu):
+                backend = "OPTIX"; log("OptiX via the WSL shim", loader)
+        if backend is None and job.get("allow_cuda_fallback") and probe("CUDA", env_gpu):
+            backend = "CUDA"; log("OptiX unavailable - CUDA fallback (allowed by the job)")
+    TIMES["probe_s"] = round(time.time() - t, 1); TIMES["backend"] = backend
+    if backend is None:
+        log("no OPTIX device (and no allowed CUDA fallback) - stopping (nothing rendered on CPU)"); report(job, "no_optix"); return 5
 
     out_dir = "/root/out"; os.makedirs(out_dir, exist_ok=True)
     pattern = os.path.join(out_dir, re.sub(r"\{[^}]*\}", "####", job["out_pattern"]))
     sub = {"{FRAMELIST}": ",".join(str(f) for f in missing), "{OUT}": pattern}
     argv = [sub.get(a, a) for a in job["argv"]]
-    env = dict(os.environ); env.update({k: sub.get(v, v) for k, v in job["env"].items()})
+    env = dict(env_gpu); env.update({k: sub.get(v, v) for k, v in job["env"].items()})
+    if env.get("CYCLES_BACKEND") and backend != env["CYCLES_BACKEND"]:
+        log("backend", env["CYCLES_BACKEND"], "->", backend); env["CYCLES_BACKEND"] = backend
     env["FRAMELIST"] = sub["{FRAMELIST}"]
     done_re = re.compile(job["done_regex"])
     uploads, frame_times = [], {}
