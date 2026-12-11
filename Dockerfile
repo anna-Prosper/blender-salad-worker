@@ -27,6 +27,7 @@ COPY worker.py /opt/worker/worker.py
 RUN ln -s "$(ls -d /opt/blender/*/python/bin/python3.* | head -1)" /usr/local/bin/wpython \
  && wpython -c "import ssl, json, tarfile, urllib.request; print('python ok')" \
  && /opt/blender/blender --version | head -1
-ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all PYTHONUNBUFFERED=1 HOME=/root
+ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all PYTHONUNBUFFERED=1 HOME=/root \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 WORKDIR /root
 ENTRYPOINT ["/usr/local/bin/wpython", "-u", "/opt/worker/worker.py"]

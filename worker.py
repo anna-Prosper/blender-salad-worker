@@ -23,7 +23,23 @@ and exits even if something hangs.
 import hashlib, json, os, queue, random, re, subprocess, sys, tarfile, threading, time, urllib.request, urllib.error
 
 T0 = time.time()
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _ssl_context():
+    """Blender's bundled Python does not find the system CA store by itself (its OpenSSL looks in the build machine's
+    path), so every HTTPS call failed with CERTIFICATE_VERIFY_FAILED and the worker exited 1 (Salad pilot 2026-12-11)."""
+    import ssl
+    for cafile in (os.environ.get("SSL_CERT_FILE"), "/etc/ssl/certs/ca-certificates.crt"):
+        if cafile and os.path.exists(cafile):
+            return ssl.create_default_context(cafile=cafile)
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=_ssl_context()))
 LOG_LINES = []
 TIMES = {"container_start": T0}
 _lock = threading.Lock()
@@ -43,6 +59,9 @@ def http(method, url, data=None, headers=None, timeout=120):
             return r.status, r.read() if method != "HEAD" else b""
     except urllib.error.HTTPError as e:
         return e.code, b""
+    except (urllib.error.URLError, OSError) as e:      # DNS, TLS, timeouts: report, never crash
+        log("network error on", method, url.split("?")[0][-60:], type(e).__name__, str(e)[:200])
+        return 0, b""
 
 
 def retry(fn, tries=4, wait=5):
