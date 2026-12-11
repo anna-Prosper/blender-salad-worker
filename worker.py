@@ -95,6 +95,14 @@ def main():
         log("job file HTTP", code); return 3
     job = json.loads(raw)
     max_min = float(os.environ.get("MAX_MIN") or job.get("max_min") or 60)
+    # Salad restarts a replica after ANY exit (restart_policy "never" is not honoured), which resets a per-container timer.
+    # deadline_epoch is absolute (set by the launcher): after it, no restart renders anything.
+    dl = job.get("deadline_epoch")
+    if dl:
+        left = (float(dl) - time.time()) / 60
+        if left <= 0:
+            log("job deadline passed - nothing rendered"); report(job, "deadline"); return 0
+        max_min = min(max_min, left)
 
     # hard time limit, independent of anything below
     def _deadline():
