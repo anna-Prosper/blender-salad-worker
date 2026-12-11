@@ -11,10 +11,10 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca
 RUN curl -fsSL -o /tmp/b.tar.xz https://download.blender.org/release/Blender5.3/blender-${BLENDER_VERSION}-linux-x64.tar.xz \
  && echo "${BLENDER_SHA256}  /tmp/b.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/blender && tar -xJf /tmp/b.tar.xz -C /opt/blender --strip-components=1 && rm /tmp/b.tar.xz
-# Strip what an NVIDIA-only headless renderer never loads: Intel oneAPI and AMD HIP kernels, docs/licence bundles stay.
+# Strip what an NVIDIA-only renderer never loads: the AMD HIP/HIP-RT kernel binaries. (libcycles_kernel_oneapi_aot.so
+# must stay: the blender binary links it directly.)
 RUN du -sh /opt/blender \
- && find /opt/blender -name 'libcycles_kernel_oneapi*' -print -delete \
- && find /opt/blender -path '*cycles/lib/*' \( -name '*gfx*' -o -name '*hip*' -o -name '*oneapi*' -o -name '*metal*' \) -print -delete \
+ && find /opt/blender -path '*cycles/lib/*' \( -name 'kernel_gfx*' -o -name 'kernel_rt_gfx*' \) -print -delete \
  && du -sh /opt/blender
 
 FROM ${UBUNTU}

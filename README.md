@@ -1,6 +1,6 @@
 # blender-salad-worker
 
-Headless Blender 5.3.0 (official Linux build, sha256-verified, Intel/AMD GPU kernels removed) plus a small
+Headless Blender 5.3.0 (official Linux build, sha256-verified, AMD HIP kernels removed) plus a small
 stdlib worker for SaladCloud GPU containers. The worker reads a job file from `$JOB_URL` (a scene bundle URL,
 a frame list, the command and presigned upload URLs), renders the frames that are not uploaded yet, uploads each
 frame as soon as it is written, and exits. The image holds no credentials and no scene data.
